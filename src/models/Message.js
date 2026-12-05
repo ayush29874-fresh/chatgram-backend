@@ -10,6 +10,8 @@ const messageSchema = new mongoose.Schema(
     duration: Number,          // seconds (audio)
     waveform: [Number],        // 0..1 peaks (audio)
     status: { type: String, enum: ['sent', 'delivered', 'read'], default: 'sent' },
+        // one reaction per user per message
+    reactions: [{ _id: false, user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, emoji: String }],
     deliveredAt: Date,
     readAt: Date,
   },
