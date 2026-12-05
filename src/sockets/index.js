@@ -7,6 +7,7 @@ const online = new Map();  // userId -> Set<socketId>   (use the Redis adapter t
 const inCall = new Map();  // userId -> peerId          (ringing or connected)
 const plain = (doc) => JSON.parse(JSON.stringify(doc)); // ObjectId/Date -> JSON-safe
 const MEDIA_HOST = 'https://res.cloudinary.com/';
+const REACTIONS = new Set(['❤️', '😂', '😮', '😢', '👍', '🔥']);
 
 export function registerSockets(io) {
   const emitTo = (userId, event, data) => io.to(`user:${userId}`).emit(event, data);
@@ -89,6 +90,29 @@ export function registerSockets(io) {
 
     socket.on('typing', ({ to, conversationId, isTyping } = {}) => {
       if (to) emitTo(to, 'typing', { conversationId, userId: me.id, isTyping: !!isTyping });
+    });
+
+      // ---- reactions ----
+    socket.on('message:react', async ({ messageId, emoji } = {}, ack) => {
+      try {
+        if (!REACTIONS.has(emoji)) throw new Error('Unsupported reaction');
+        const msg = await Message.findById(messageId).select('conversation reactions').lean();
+        if (!msg) throw new Error('Message not found');
+        const conv = await Conversation.findOne({ _id: msg.conversation, participants: me.id }).lean();
+        if (!conv) throw new Error('Not allowed');
+
+        const mine = msg.reactions?.find((r) => String(r.user) === me.id);
+        await Message.updateOne({ _id: msg._id }, { $pull: { reactions: { user: me.id } } });
+        if (mine?.emoji !== emoji) { // same emoji again = remove; different emoji = replace
+          await Message.updateOne({ _id: msg._id }, { $push: { reactions: { user: me.id, emoji } } });
+        }
+        const { reactions } = await Message.findById(msg._id).select('reactions').lean();
+        const payload = plain({ messageId: msg._id, conversationId: msg.conversation, reactions });
+        conv.participants.forEach((p) => emitTo(String(p), 'message:reaction', payload));
+        ack?.({ ok: true });
+      } catch (e) {
+        ack?.({ ok: false, error: e.message });
+      }
     });
 
     // ---- WebRTC signaling ----
